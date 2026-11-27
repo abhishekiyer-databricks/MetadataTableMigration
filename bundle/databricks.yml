@@ -20,6 +20,14 @@ variables:
   exclusion_csv_path:
     description: Path to the exclusion list CSV (UC Volume path recommended)
     default: /Volumes/main/metadata_migration/config/exclusion_list.csv
+  catalog_mapping_json:
+    description: >-
+      Inline catalog rename map, e.g. {"src_catalog":"tgt_catalog"}. Rewrites the catalog
+      part of target_table_name and of 3-level source_table_name. Blank = no rename.
+    default: ""
+  catalog_mapping_path:
+    description: UC Volume path to a catalog mapping JSON file (used when catalog_mapping_json is blank)
+    default: ""
   dry_run:
     description: When true, computes counts but does not execute the MERGE
     default: "false"

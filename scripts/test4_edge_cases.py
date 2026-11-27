@@ -61,8 +61,8 @@ q(f"TRUNCATE TABLE {TGT}")
 expected = iscalar(f"""
   SELECT COUNT(*) FROM (SELECT DISTINCT run_id, target_table_name FROM {SRC}
     WHERE NOT (
-        (split(target_table_name,'\\\\.')[0]='ril_bulk_02' AND split(target_table_name,'\\\\.')[1]='iot')
-     OR (target_table_name='ril_bulk_02.finance.dim_finance_01')))""")
+        (split(target_table_name,'\\\\.')[0]='bu_bulk_02' AND split(target_table_name,'\\\\.')[1]='iot')
+     OR (target_table_name='bu_bulk_02.finance.dim_finance_01')))""")
 result, out = run_job({
     "source_table": SRC, "target_table": TGT,
     "merge_keys": "run_id,target_table_name", "exclusion_csv_path": EXCL,
@@ -82,7 +82,7 @@ print("4c PASSED\n")
 print("== Test 4d: malformed exclusion CSV fails fast ==")
 with open(BAD_LOCAL, "w") as f:
     f.write("exclude_type,catalog,schema,table\n")
-    f.write("table,ril_bulk_02,finance,\n")   # table type but blank table -> invalid
+    f.write("table,bu_bulk_02,finance,\n")   # table type but blank table -> invalid
 subprocess.run(["databricks", "fs", "cp", BAD_LOCAL, BAD_VOL, "-p", PROFILE,
                 "--overwrite"], capture_output=True, text=True)
 result, out = run_job({

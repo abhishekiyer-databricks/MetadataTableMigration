@@ -19,10 +19,13 @@ exclusion config. This document is the step-by-step operating procedure.
    (**skip-only** — never deletes from the target):
    - `exclude_type = schema` → drops all rows under that `catalog.schema`.
    - `exclude_type = table`  → drops the exact `catalog.schema.table`.
-4. (Optional) Deduplicates the source on the merge keys, keeping the latest
+4. (Optional) Applies the **catalog mapping** for catalogs renamed on the target side
+   (see §2a): rewrites the catalog part of `target_table_name` and of any 3-level
+   `source_table_name`. Runs *after* exclusions and *before* dedup/MERGE.
+5. (Optional) Deduplicates the source on the merge keys, keeping the latest
    row by `last_updated_ts`.
-5. Builds the `MERGE ... ON` condition **dynamically** from `merge_keys`.
-6. Runs an **upsert**: `WHEN MATCHED UPDATE *` + `WHEN NOT MATCHED INSERT *`,
+6. Builds the `MERGE ... ON` condition **dynamically** from `merge_keys`.
+7. Runs an **upsert**: `WHEN MATCHED UPDATE *` + `WHEN NOT MATCHED INSERT *`,
    optionally guarded by `src.last_updated_ts > tgt.last_updated_ts`.
 
 ---
@@ -35,6 +38,8 @@ exclusion config. This document is the step-by-step operating procedure.
 | `target_table` | Yes | `main.metadata_migration.cdf_metadata_tgt` | Fully-qualified target table |
 | `merge_keys` | Yes | `target_table_name` or `run_id,target_table_name` | Comma-separated key columns; the MERGE `ON` clause is built from these |
 | `exclusion_csv_path` | No | `/Volumes/main/metadata_migration/config/exclusion_list.csv` | Path to exclusion CSV. Leave **empty** to apply no exclusions |
+| `catalog_mapping_json` | No | `{"old_catalog":"new_catalog"}` | Inline catalog rename map (§2a). Leave **empty** for no rename |
+| `catalog_mapping_path` | No | `/Volumes/main/metadata_migration/config/catalog_mapping.json` | Same map as a JSON file on a UC Volume. Used only when `catalog_mapping_json` is empty |
 | `dry_run` | No | `true` / `false` | `true` computes counts but does **not** MERGE. Default `false` |
 | `monotonic_guard` | No | `true` / `false` | Only update when the source row is newer (`last_updated_ts`). Default `true` |
 | `dedup_source` | No | `true` / `false` | Dedup source on merge keys before merging. Default `true` |
@@ -45,13 +50,50 @@ exclusion config. This document is the step-by-step operating procedure.
 
 ```csv
 exclude_type,catalog,schema,table
-schema,ril_bulk_02,iot,
-table,ril_bulk_02,finance,dim_finance_01
+schema,bu_bulk_02,iot,
+table,bu_bulk_02,finance,dim_finance_01
 ```
 
 - `exclude_type = schema` → leave `table` **blank**.
 - `exclude_type = table`  → `table` is **required**.
 - Malformed rows (e.g. `table` type with a blank table) cause the job to **fail fast**.
+- Rules use the **source** catalog names (as in the source metadata table), even when a
+  catalog mapping renames that catalog on the target — the same convention as the Deep
+  Clone exclusion list.
+
+### 2a. Catalog mapping (renamed catalogs)
+
+Use this when a catalog was renamed on the target side (for example by the UC migration
+utility's `catalog_mapping_json`, or Deep Clone's target catalog). The format is the
+**same as the UC migration utility**, so the same JSON can be reused:
+
+```json
+{"old_catalog": "new_catalog"}
+```
+
+The same object nested under a `"catalogs"` key (`{"catalogs": {...}}`) is also accepted.
+
+How names are rewritten:
+
+| Column | Value | Result |
+|--------|-------|--------|
+| `target_table_name` | `old_catalog.sales.orders` | `new_catalog.sales.orders` |
+| `source_table_name` | `old_catalog.sales.orders` (3-level = Databricks table) | `new_catalog.sales.orders` |
+| `source_table_name` | `pgdb.orders` (2-level = source database) | unchanged |
+| `source_table_name` | `my_pipeline::my_task` | unchanged |
+| either | catalog **not** in the mapping (incl. look-alikes such as `old_catalog_archive`) | unchanged |
+
+- Only the catalog part changes; schema and table are kept as-is. The catalog match is
+  case-insensitive.
+- A 3-level external name (e.g. a SQL Server `db.schema.table`) is only rewritten if its
+  first part is literally a mapping key.
+- Each source catalog must map to a **different** target catalog; names must be bare
+  identifiers (no `.` or backticks). An invalid mapping fails the job before any write.
+- The run summary reports `rows_remapped` per column, `unused_mapping_keys` (a key that
+  matched nothing — usually a typo) and `remap_key_collisions` (the source already held a
+  row under the new name; dedup keeps the latest).
+- Rows merged **before** the rename stay in the target under the old name (the utility
+  never deletes). To start clean, drop/truncate the target metadata table and re-run.
 
 ---
 
@@ -111,6 +153,7 @@ databricks jobs run-now --profile <PROFILE> --json '{
     "target_table": "main.metadata_migration.cdf_metadata_tgt",
     "merge_keys": "target_table_name",
     "exclusion_csv_path": "/Volumes/main/metadata_migration/config/exclusion_list.csv",
+    "catalog_mapping_json": "{\"old_catalog\":\"new_catalog\"}",
     "dry_run": "false",
     "monotonic_guard": "true",
     "dedup_source": "true"
@@ -196,7 +239,7 @@ SELECT COUNT(*) FROM main.metadata_migration.cdf_metadata_tgt;
 
 -- Confirm an excluded target is absent (example)
 SELECT COUNT(*) FROM main.metadata_migration.cdf_metadata_tgt
-WHERE target_table_name = 'ril_bulk_02.finance.dim_finance_01';   -- expect 0
+WHERE target_table_name = 'bu_bulk_02.finance.dim_finance_01';   -- expect 0
 
 -- Inspect the last MERGE metrics
 DESCRIBE HISTORY main.metadata_migration.cdf_metadata_tgt LIMIT 1;
@@ -241,6 +284,9 @@ The notebook also prints a **run summary**: `source_rows`, `excluded_rows`,
 | `merge_keys not present in both source and target` | Correct the key column names |
 | `Source has columns absent from target` | Align schemas — source must be a subset of target |
 | Multiple-match MERGE error | Enable `dedup_source=true` or use a more unique `merge_keys` |
+| `catalog_mapping_json is not valid JSON` / `must map to a distinct target catalog` | Fix the mapping (§2a) |
+| `unused_mapping_keys` is non-empty | The mapping key matched no row — check the source catalog spelling |
+| Old-catalog rows still in the target after enabling the mapping | Rows merged before the rename are never deleted — truncate the target and re-run |
 | Bundle deploy references an old job id | `rm -rf bundle/.databricks` then redeploy |
 
 ---

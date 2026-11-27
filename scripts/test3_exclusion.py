@@ -5,10 +5,10 @@ from harness import q, scalar, iscalar, run_job, SRC, TGT
 print("== Test 3: exclusion list ==")
 EXCL = "/Volumes/main/metadata_migration/config/exclusion_list.csv"
 
-IOT1 = "ril_bulk_02.iot.device_events"          # schema-excluded
-IOT2 = "ril_bulk_02.iot.device_metrics"         # schema-excluded
-FIN1 = "ril_bulk_02.finance.dim_finance_01"     # table-excluded
-FIN2 = "ril_bulk_02.finance.dim_finance_02"     # NOT excluded (control)
+IOT1 = "bu_bulk_02.iot.device_events"          # schema-excluded
+IOT2 = "bu_bulk_02.iot.device_metrics"         # schema-excluded
+FIN1 = "bu_bulk_02.finance.dim_finance_01"     # table-excluded
+FIN2 = "bu_bulk_02.finance.dim_finance_02"     # NOT excluded (control)
 ALL = [IOT1, IOT2, FIN1, FIN2]
 
 # Clean any prior test rows, then insert the 4 probe rows.
@@ -16,7 +16,7 @@ q(f"DELETE FROM {SRC} WHERE target_table_name IN ({','.join(repr(x) for x in ALL
 vals = []
 for i, t in enumerate(ALL):
     vals.append(
-        f"('t3run{i:028d}','ingest_t3','ril_bulk_02.src_{i}','{t}',"
+        f"('t3run{i:028d}','ingest_t3','bu_bulk_02.src_{i}','{t}',"
         f"'last_updated_at','timestamp',TIMESTAMP'2099-07-0{i+1} 00:00:00',"
         f"NULL,false,TIMESTAMP'2099-07-0{i+1} 00:00:00',TIMESTAMP'2099-07-0{i+1} 00:00:00')")
 q(f"""INSERT INTO {SRC} (run_id, job_id, source_table_name, target_table_name,
@@ -30,8 +30,8 @@ q(f"TRUNCATE TABLE {TGT}")
 expected = iscalar(f"""
   SELECT COUNT(DISTINCT target_table_name) FROM {SRC}
   WHERE NOT (
-      (split(target_table_name,'\\\\.')[0]='ril_bulk_02' AND split(target_table_name,'\\\\.')[1]='iot')
-   OR (target_table_name='ril_bulk_02.finance.dim_finance_01')
+      (split(target_table_name,'\\\\.')[0]='bu_bulk_02' AND split(target_table_name,'\\\\.')[1]='iot')
+   OR (target_table_name='bu_bulk_02.finance.dim_finance_01')
   )""")
 print(f"expected target rows after exclusion={expected}")
 

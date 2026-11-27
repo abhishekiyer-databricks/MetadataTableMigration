@@ -24,9 +24,12 @@ bundle/
    (skip-only — no deletes against the target):
    - `exclude_type = schema` → drop all rows under that `catalog.schema`.
    - `exclude_type = table`  → drop the exact `catalog.schema.table`.
-4. Optionally deduplicates the source on the merge keys (keeps latest `last_updated_ts`).
-5. Builds the `MERGE ... ON` condition dynamically from `merge_keys` (null-safe `<=>`).
-6. Executes an **upsert** (`WHEN MATCHED UPDATE *` + `WHEN NOT MATCHED INSERT *`),
+4. Optionally applies a **catalog mapping** (`{"old_catalog":"new_catalog"}`, same format as the
+   UC migration utility) for catalogs renamed on the target: rewrites the catalog part of
+   `target_table_name` and of 3-level `source_table_name`. See `SOP.md` §2a.
+5. Optionally deduplicates the source on the merge keys (keeps latest `last_updated_ts`).
+6. Builds the `MERGE ... ON` condition dynamically from `merge_keys` (null-safe `<=>`).
+7. Executes an **upsert** (`WHEN MATCHED UPDATE *` + `WHEN NOT MATCHED INSERT *`),
    optionally guarded by `src.last_updated_ts > tgt.last_updated_ts` for idempotency.
 
 ## Parameters
@@ -37,6 +40,8 @@ bundle/
 | `target_table` | `ops.meta.cdf_metadata_tgt` | Target metadata table (FQN) |
 | `merge_keys` | `target_table_name` | Comma-separated merge key columns |
 | `exclusion_csv_path` | `/Volumes/ops/meta/config/exclusion_list.csv` | Exclusion CSV path |
+| `catalog_mapping_json` | `""` | Inline catalog rename map, e.g. `{"old_catalog":"new_catalog"}` |
+| `catalog_mapping_path` | `""` | Catalog mapping JSON file on a UC Volume (used if the inline map is blank) |
 | `dry_run` | `true` (dev) / `false` (prod) | If true, compute counts but skip MERGE |
 | `monotonic_guard` | `true` | Only update when source row is newer |
 | `dedup_source` | `true` | Dedup source on merge keys before merging |
@@ -45,8 +50,8 @@ bundle/
 
 ```csv
 exclude_type,catalog,schema,table
-schema,ril_bulk_02,iot,
-table,ril_bulk_02,finance,dim_finance_01
+schema,bu_bulk_02,iot,
+table,bu_bulk_02,finance,dim_finance_01
 ```
 
 - `exclude_type = schema` → `table` column is blank.

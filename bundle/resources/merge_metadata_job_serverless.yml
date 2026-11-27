@@ -21,6 +21,8 @@ resources:
               target_table: ${var.target_table}
               merge_keys: ${var.merge_keys}
               exclusion_csv_path: ${var.exclusion_csv_path}
+              catalog_mapping_json: ${var.catalog_mapping_json}
+              catalog_mapping_path: ${var.catalog_mapping_path}
               dry_run: ${var.dry_run}
               monotonic_guard: ${var.monotonic_guard}
               dedup_source: ${var.dedup_source}
